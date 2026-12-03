@@ -41,6 +41,12 @@ if __name__ == "__main__":
         + "log probability associated with it)",
     )
     parser.add_argument(
+        "--entropy",
+        action="store_true",
+        help="also print the entropy of the model's predictive distribution at each token "
+        + "(causal models only)",
+    )
+    parser.add_argument(
         "--sum",
         action="store_true",
         help="return a sum over the surprisal for the given input",
@@ -58,8 +64,14 @@ if __name__ == "__main__":
     )
 
     if args.model_class in ('gpt', 'causal'): 
-        [surp] = m.surprise(args.text, use_bos_token=not args.no_bos_token)
+        [surp] = m.surprise(
+            args.text,
+            use_bos_token=not args.no_bos_token,
+            compute_entropy=args.entropy,
+        )
     else:
+        if args.entropy:
+            parser.error("--entropy is currently only supported for causal (gpt) models")
         [surp] = m.surprise(args.text)
     
     if args.plot:
@@ -69,6 +81,10 @@ if __name__ == "__main__":
         plt.show()
 
     print(surp)
+
+    if args.entropy:
+        print("entropy:")
+        print(" ".join("{: >10.3f}".format(e) for e in surp.entropies))
 
     if args.sum:
         print(f"sum:  {sum(surp.surprisals):.3f}")

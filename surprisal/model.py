@@ -242,6 +242,7 @@ class CausalHuggingFaceModel(HuggingFaceModel):
         self,
         textbatch: typing.Union[typing.List, str],
         use_bos_token=True,
+        compute_entropy: bool = False,
     ) -> typing.List[HuggingFaceSurprisal]:
         """provides a measure of surprisal for `textbatch`
 
@@ -251,6 +252,14 @@ class CausalHuggingFaceModel(HuggingFaceModel):
             use_bos_token (bool, optional): Whether the `bos_token` of tokenizer should be used and
                 attached ahead of the tokenized sequence. Must be True in order to extract beginning
                 token surprisal. Defaults to True.
+            compute_entropy (bool, optional): If True, also compute the entropy (in nats) of the
+                model's predictive distribution at each token position, i.e. the entropy of
+                P(token_i | tokens_<i). The value at index `i` is aligned with the surprisal at
+                index `i`: surprisal is -log P(observed token_i | context), entropy is the
+                expected surprisal over *all* possible tokens in that same context. Available
+                as `.entropies` on the returned objects. Note that the pad token (which for these
+                models is the EOS token) is excluded from the distribution, as it is for
+                surprisal. Defaults to False.
 
         Returns:
             typing.List[HuggingFaceSurprisal]: a list of `HuggingFaceSurprisal` instances. each list
@@ -304,6 +313,16 @@ class CausalHuggingFaceModel(HuggingFaceModel):
         logits[:, :, self.tokenizer.pad_token_id] = -float("inf")
         logsoftmax = torch.log_softmax(logits, dim=2)
 
+        # entropy of the predictive distribution at each position, H = -sum_v p(v) log p(v).
+        # computed in float32 for numerical stability under fp16/bf16. `torch.special.entr`
+        # evaluates -p*log(p) with entr(0) = 0, so entries masked to -inf (e.g. the pad
+        # token) contribute 0 rather than NaN.
+        entropy = None
+        if compute_entropy:
+            entropy = torch.special.entr(logsoftmax.float().exp()).sum(dim=2)  # b, n
+            # same alignment as logprobs below: position j's distribution predicts token j+1
+            entropy = entropy[:, :-1]
+
         # for CausalLMs, we pick one before the current word to get surprisal of the current word in
         # context of the previous word. otherwise we would be reading off the surprisal of current
         # word given the current word plus context, which would always be high due to non-repetition
@@ -320,6 +339,10 @@ class CausalHuggingFaceModel(HuggingFaceModel):
             logprobs = torch.concat(
                 ((torch.ones(b, 1) * torch.nan).to(self.device), logprobs), dim=1
             )
+            if entropy is not None:
+                entropy = torch.concat(
+                    ((torch.ones(b, 1) * torch.nan).to(self.device), entropy), dim=1
+                )
 
         # b stands for an individual item in the batch; each sentence is one item
         # since this is an autoregressive model
@@ -329,6 +352,11 @@ class CausalHuggingFaceModel(HuggingFaceModel):
                 HuggingFaceSurprisal(
                     tokens=tokenized[b],
                     surprisals=-logprobs[b, :].cpu().float().numpy(),
+                    entropies=(
+                        entropy[b, :].cpu().float().numpy()
+                        if entropy is not None
+                        else None
+                    ),
                 )
             ]
         return accumulator

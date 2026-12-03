@@ -36,11 +36,18 @@ class HuggingFaceSurprisal(SurprisalArray):
         self,
         tokens: typing.Union["tokenizers.Encoding", CustomEncoding],
         surprisals: np.ndarray,
+        entropies: typing.Optional[np.ndarray] = None,
     ) -> None:
         super().__init__()
 
         self._tokens: typing.Union["tokenizers.Encoding", CustomEncoding] = tokens
         self._surprisals = surprisals.astype(SurprisalQuantity)
+        if entropies is not None and len(entropies) != len(surprisals):
+            raise ValueError(
+                f"entropies (len {len(entropies)}) must be the same length as "
+                f"surprisals (len {len(surprisals)})"
+            )
+        self._entropies = entropies
 
     @property
     def tokens(self):
@@ -50,8 +57,51 @@ class HuggingFaceSurprisal(SurprisalArray):
     def surprisals(self) -> np.typing.NDArray[SurprisalQuantity]:
         return self._surprisals
 
+    @property
+    def entropies(self) -> typing.Optional[np.ndarray]:
+        """
+        Entropy (nats) of the predictive distribution at each token, aligned with `surprisals`.
+        `None` if the model was run without `compute_entropy=True`.
+        """
+        return self._entropies
+
     def __iter__(self) -> typing.Tuple[str, SurprisalQuantity]:
         return zip(self.tokens, self.surprisals)
+
+    def entropy(
+        self,
+        slctup: typing.Tuple[typing.Union[slice, int], str],
+        agg: str = "sum",
+    ) -> float:
+        """Returns the entropy aggregated over a character or word span.
+
+        Takes the same `(slc, slctype)` argument as `__getitem__` (a bare slice/int is
+        treated as a character span). Entropy is a per-token quantity, so spans covering
+        multiple tokens are aggregated with `agg`: "sum" (total uncertainty over the span's
+        tokens, parallel to how surprisal is summed), "mean", or "first" (entropy at the
+        first token of the span, i.e. uncertainty *before* the span begins to be revealed).
+        """
+        if self._entropies is None:
+            raise ValueError(
+                "entropies were not computed; call `surprise(..., compute_entropy=True)`"
+            )
+        if agg not in ("sum", "mean", "first"):
+            raise ValueError(f"agg must be 'sum', 'mean' or 'first', got {agg!r}")
+
+        try:
+            slc, slctype = slctup
+            if slctype not in ("word", "char"):
+                raise ValueError(f"unrecognized slice type {slctype}")
+        except TypeError:
+            slc, slctype = slctup, "char"
+        if isinstance(slc, int):
+            slc = slice(slc, slc + 1)
+
+        token_slc = hf_pick_matching_token_ixs(self._tokens, slc, span_type=slctype)
+        vals = self._entropies[token_slc]
+        if agg == "first":
+            return float(vals[0])
+        return float(vals.sum() if agg == "sum" else vals.mean())
 
     def __getitem__(
         self, slctup: typing.Tuple[typing.Union[slice, int], str]

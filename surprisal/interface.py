@@ -96,6 +96,15 @@ class SurprisalArray(ABC):
         """
         raise NotImplementedError
 
+    @property
+    def entropies(self) -> typing.Optional[typing.Collection[float]]:
+        """
+        returns a collection of entropy values (in nats) of the model's predictive distribution
+        at each token position (see `tokens`), or `None` if entropy was not computed
+        (or is not supported by the model).
+        """
+        return None
+
     def lineplot(self, f=None, a=None, cumulative=False):
         """
         Plots the surprisal values in this object as a line plot
