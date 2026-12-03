@@ -163,7 +163,10 @@ class HuggingFaceModel(Model):
                 trust_remote_code=trust_remote_code,
                 device_map=device_map,
             )
-            self.to(device)  # initializes a variable called `device`
+            try:
+                self.to(device)  # initializes a variable called `device`
+            except:
+                print(f"could not move model to {device}, this may happen with models using accelerate or meta device")
         self.model.eval()
 
     def to(self, device: str):
